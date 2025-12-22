@@ -296,6 +296,19 @@ router.patch('/:id/dsf-approve', authenticateToken, requireRole('dsf'), async (r
 // Get contract by application ID (for students to view their approved contract)
 router.get('/application/:applicationId', authenticateToken, async (req, res) => {
     try {
+        // First, get the application to verify ownership
+        const [applications] = await pool.query(
+            'SELECT user_id FROM applications WHERE id = ?',
+            [req.params.applicationId]
+        );
+
+        if (applications.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found'
+            });
+        }
+
         const [contracts] = await pool.query(
             `SELECT c.*, 
                     j.title as job_title, j.department,
@@ -320,9 +333,33 @@ router.get('/application/:applicationId', authenticateToken, async (req, res) =>
 
         // Verify the requesting user is the student or has appropriate role
         const contract = contracts[0];
-        const isStudent = req.user.id === contract.student_id;
-        const isSupervisor = req.user.id === contract.supervisor_id;
+        const application = applications[0];
+        
+        // Convert to numbers for proper comparison
+        const userId = parseInt(req.user.id);
+        const contractStudentId = parseInt(contract.student_id);
+        const applicationUserId = parseInt(application.user_id);
+        const contractSupervisorId = parseInt(contract.supervisor_id);
+        
+        // Check if user is the student (via contract or application)
+        const isContractStudent = userId === contractStudentId;
+        const isApplicationOwner = userId === applicationUserId;
+        const isStudent = isContractStudent || isApplicationOwner;
+        
+        const isSupervisor = userId === contractSupervisorId;
         const isAuthorized = ['dsf', 'admin', 'student_welfare'].includes(req.user.role);
+
+        console.log('Contract access check:', {
+            userId,
+            contractStudentId,
+            applicationUserId,
+            isContractStudent,
+            isApplicationOwner,
+            isStudent,
+            isSupervisor,
+            isAuthorized,
+            userRole: req.user.role
+        });
 
         if (!isStudent && !isSupervisor && !isAuthorized) {
             return res.status(403).json({
