@@ -4,6 +4,89 @@ const { authenticateToken } = require('../middleware/auth');
 
 const router = express.Router();
 
+// Get student profile by user ID (for supervisors viewing applications)
+router.get('/user/:userId', authenticateToken, async (req, res) => {
+    try {
+        // First get basic user info
+        const [users] = await pool.query(
+            'SELECT id, email, full_name, role, created_at FROM users WHERE id = ?',
+            [req.params.userId]
+        );
+
+        if (users.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'User not found'
+            });
+        }
+
+        const userInfo = users[0];
+
+        // Get student profile if exists
+        const [profiles] = await pool.query(
+            'SELECT * FROM student_profiles WHERE user_id = ?',
+            [req.params.userId]
+        );
+
+        let profile = profiles.length > 0 ? profiles[0] : null;
+        
+        if (profile) {
+            // Parse JSON fields
+            try {
+                profile.skills = profile.skills ? JSON.parse(profile.skills) : [];
+                profile.experience = profile.experience ? JSON.parse(profile.experience) : [];
+                profile.education = profile.education ? JSON.parse(profile.education) : [];
+                profile.projects = profile.projects ? JSON.parse(profile.projects) : [];
+                profile.certifications = profile.certifications ? JSON.parse(profile.certifications) : [];
+                profile.resumeData = profile.resume_data ? JSON.parse(profile.resume_data) : null;
+            } catch (e) {
+                profile.skills = [];
+                profile.experience = [];
+                profile.education = [];
+                profile.projects = [];
+                profile.certifications = [];
+                profile.resumeData = null;
+            }
+        }
+
+        // Get application history for this student
+        const [applications] = await pool.query(
+            `SELECT a.id, a.status, a.applied_at, j.title as job_title, j.department
+             FROM applications a
+             JOIN jobs j ON a.job_id = j.id
+             WHERE a.user_id = ?
+             ORDER BY a.applied_at DESC
+             LIMIT 10`,
+            [req.params.userId]
+        );
+
+        // Get active contracts for this student
+        const [contracts] = await pool.query(
+            `SELECT c.id, c.status, c.created_at, j.title as job_title, j.department
+             FROM contracts c
+             JOIN jobs j ON c.job_id = j.id
+             WHERE c.student_id = ? AND c.status IN ('active', 'dsf_approved', 'pending_dsf')
+             ORDER BY c.created_at DESC`,
+            [req.params.userId]
+        );
+
+        res.json({
+            success: true,
+            user: userInfo,
+            profile: profile,
+            applicationHistory: applications,
+            activeContracts: contracts
+        });
+
+    } catch (error) {
+        console.error('Get profile by user ID error:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to get profile: ' + error.message
+        });
+    }
+});
+
 // Get student profile by email
 router.get('/email/:email', authenticateToken, async (req, res) => {
     try {

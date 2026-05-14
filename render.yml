@@ -1,0 +1,38 @@
+# render.yaml
+services:
+  # Backend API
+  - type: web
+    name: scholarconnect-api
+    env: docker
+    dockerfilePath: ./backend/Dockerfile
+    plan: free
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: 5000
+      - key: DB_HOST
+        value: ${{RAILWAY_PRIVATE_DOMAIN}}     # From Railway
+      - key: DB_USER
+        value: ${root}      # From Railway
+      - key: DB_PASSWORD
+        value: ${yQIHmEEcFXyIlYDdLKydefiUmFnsaBgm}  # From Railway
+      - key: DB_NAME
+        value: ${railway}  # From Railway
+      - key: DB_PORT
+        value: ${3306}      # From Railway
+    healthCheckPath: /health
+
+  # Frontend React App
+  - type: web
+    name: scholarconnect
+    env: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    envVars:
+      - key: REACT_APP_API_URL
+        value: https://scholarconnect-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html

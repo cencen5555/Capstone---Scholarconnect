@@ -78,7 +78,7 @@ router.get('/pending', authenticateToken, requireRole('student_welfare'), async 
              LEFT JOIN users sup ON j.created_by = sup.id
              LEFT JOIN endorsement_letters el ON a.id = el.application_id
              WHERE (a.status IN ('pending', 'interviewed') OR a.status = '' OR a.status IS NULL)
-               AND a.status NOT IN ('endorsed', 'approved', 'rejected')
+               AND a.status NOT IN ('endorsed', 'approved', 'rejected', 'cancelled')
                AND el.id IS NULL
              ORDER BY a.applied_at DESC`
         );
@@ -109,23 +109,8 @@ router.get('/endorsed', authenticateToken, requireRole('work_supervisor'), async
         console.log('=== FETCHING ENDORSED APPLICATIONS ===');
         console.log('Work Supervisor ID:', req.user.id);
         
-        // First, check ALL endorsed applications in the system (for debugging)
-        const [allEndorsed] = await pool.query(
-            `SELECT a.id, a.status, a.job_id, j.created_by as job_creator_id, j.title as job_title,
-                    u.full_name as student_name
-             FROM applications a
-             JOIN jobs j ON a.job_id = j.id
-             JOIN users u ON a.user_id = u.id
-             WHERE a.status = 'endorsed'`
-        );
-        console.log('ALL endorsed applications in system:', allEndorsed.length);
-        if (allEndorsed.length > 0) {
-            allEndorsed.forEach(app => {
-                console.log(`  App #${app.id}: ${app.student_name} -> ${app.job_title}, job_creator=${app.job_creator_id}, matches_supervisor=${app.job_creator_id === req.user.id}`);
-            });
-        }
-
         // Get endorsed applications for THIS supervisor (jobs they created)
+        // Include applications that either have status='endorsed' OR have an endorsement letter
         let applications = [];
         try {
             const [result] = await pool.query(
@@ -144,12 +129,30 @@ router.get('/endorsed', authenticateToken, requireRole('work_supervisor'), async
                  JOIN jobs j ON a.job_id = j.id
                  JOIN users u ON a.user_id = u.id
                  LEFT JOIN endorsement_letters el ON a.id = el.application_id
-                 WHERE a.status = 'endorsed' AND j.created_by = ?
-                 ORDER BY a.updated_at DESC`,
+                 WHERE j.created_by = ? 
+                   AND (a.status = 'endorsed' OR el.id IS NOT NULL)
+                   AND a.status NOT IN ('rejected', 'cancelled')
+                 ORDER BY COALESCE(el.created_at, a.updated_at) DESC`,
                 [req.user.id]
             );
             applications = result;
             console.log('Endorsed applications for this supervisor:', applications.length);
+            
+            // Auto-fix: If application has endorsement letter but wrong status, update it
+            for (const app of applications) {
+                if (app.endorsement_id && app.status !== 'endorsed' && app.status !== 'approved') {
+                    console.log(`Auto-fixing application #${app.id} status from '${app.status}' to 'endorsed'`);
+                    try {
+                        await pool.query(
+                            `UPDATE applications SET status = 'endorsed', endorsed_to_supervisor = ?, updated_at = NOW() WHERE id = ?`,
+                            [req.user.id, app.id]
+                        );
+                        app.status = 'endorsed';
+                    } catch (fixErr) {
+                        console.log('Could not auto-fix status:', fixErr.message);
+                    }
+                }
+            }
         } catch (joinError) {
             console.log('Query error:', joinError.message);
             // Fallback without endorsement_letters join
@@ -273,6 +276,32 @@ router.get('/job/:jobId', authenticateToken, async (req, res) => {
     }
 });
 
+// Get all applications for reports (for Student Welfare)
+router.get('/all', authenticateToken, requireRole('student_welfare'), async (req, res) => {
+    try {
+        const [applications] = await pool.query(
+            `SELECT a.*, j.title as job_title, j.department,
+                    u.full_name as student_name, u.email as student_email
+             FROM applications a
+             JOIN jobs j ON a.job_id = j.id
+             JOIN users u ON a.user_id = u.id
+             ORDER BY a.applied_at DESC`
+        );
+
+        res.json({
+            success: true,
+            applications
+        });
+
+    } catch (error) {
+        console.error('Get all applications error:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to get applications: ' + error.message
+        });
+    }
+});
+
 // Get applications by current user (for students)
 router.get('/my-applications', authenticateToken, async (req, res) => {
     try {
@@ -280,7 +309,7 @@ router.get('/my-applications', authenticateToken, async (req, res) => {
             `SELECT a.*, j.title as job_title, j.department, j.type as job_type
              FROM applications a
              JOIN jobs j ON a.job_id = j.id
-             WHERE a.user_id = ?
+             WHERE a.user_id = ? AND a.status != 'cancelled'
              ORDER BY a.applied_at DESC`,
             [req.user.id]
         );
@@ -299,6 +328,185 @@ router.get('/my-applications', authenticateToken, async (req, res) => {
     }
 });
 
+// Cancel/withdraw application (for students)
+router.patch('/:id/cancel', authenticateToken, requireRole('student'), async (req, res) => {
+    try {
+        const applicationId = req.params.id;
+
+        // Verify the application belongs to this student
+        const [applications] = await pool.query(
+            'SELECT * FROM applications WHERE id = ? AND user_id = ?',
+            [applicationId, req.user.id]
+        );
+
+        if (applications.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found or you are not authorized to cancel it'
+            });
+        }
+
+        const application = applications[0];
+
+        // Only allow cancellation of pending, interviewed, or endorsed applications
+        // Cannot cancel approved or already rejected applications
+        if (['approved', 'rejected', 'cancelled'].includes(application.status)) {
+            return res.status(400).json({
+                success: false,
+                message: `Cannot cancel an application that is already ${application.status}`
+            });
+        }
+
+        // Update application status to cancelled
+        await pool.query(
+            `UPDATE applications SET 
+                status = 'cancelled',
+                updated_at = NOW()
+             WHERE id = ?`,
+            [applicationId]
+        );
+
+        // Decrease applicant count on job
+        await pool.query(
+            'UPDATE jobs SET applicants = GREATEST(0, applicants - 1) WHERE id = ?',
+            [application.job_id]
+        );
+
+        console.log(`[APPLICATION] User ${req.user.id} cancelled application ${applicationId}`);
+
+        res.json({
+            success: true,
+            message: 'Application cancelled successfully'
+        });
+
+    } catch (error) {
+        console.error('Cancel application error:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to cancel application: ' + error.message
+        });
+    }
+});
+
+// Check if student has an active job assignment
+router.get('/my-active-job', authenticateToken, async (req, res) => {
+    try {
+        // Check for active contracts (dsf_approved, active, or pending_dsf status means student is assigned)
+        const [activeContracts] = await pool.query(
+            `SELECT c.*, 
+                    j.title as job_title, j.department,
+                    sup.full_name as supervisor_name, sup.email as supervisor_email
+             FROM contracts c
+             JOIN jobs j ON c.job_id = j.id
+             JOIN users sup ON c.supervisor_id = sup.id
+             WHERE c.student_id = ? 
+               AND c.status IN ('dsf_approved', 'active', 'pending_dsf')
+             ORDER BY c.created_at DESC
+             LIMIT 1`,
+            [req.user.id]
+        );
+
+        if (activeContracts.length > 0) {
+            return res.json({
+                success: true,
+                hasActiveJob: true,
+                activeJob: activeContracts[0],
+                message: 'You currently have an active job assignment. Only one job assignment is allowed at a time.'
+            });
+        }
+
+        // Also check for applications that are approved but contract not yet created
+        const [approvedApps] = await pool.query(
+            `SELECT a.*, j.title as job_title, j.department
+             FROM applications a
+             JOIN jobs j ON a.job_id = j.id
+             LEFT JOIN contracts c ON a.id = c.application_id
+             WHERE a.user_id = ? 
+               AND a.status = 'approved'
+               AND c.id IS NULL
+             LIMIT 1`,
+            [req.user.id]
+        );
+
+        if (approvedApps.length > 0) {
+            return res.json({
+                success: true,
+                hasActiveJob: true,
+                pendingContract: true,
+                activeJob: approvedApps[0],
+                message: 'You have an approved application pending contract creation. Only one job assignment is allowed at a time.'
+            });
+        }
+
+        res.json({
+            success: true,
+            hasActiveJob: false,
+            message: 'No active job assignment. You can apply for jobs.'
+        });
+
+    } catch (error) {
+        console.error('Check active job error:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to check active job status: ' + error.message
+        });
+    }
+});
+
+// Check if a student can apply (helper endpoint for validation)
+router.get('/can-apply', authenticateToken, requireRole('student'), async (req, res) => {
+    try {
+        // Check for any active contracts
+        const [activeContracts] = await pool.query(
+            `SELECT c.id, c.status, j.title as job_title 
+             FROM contracts c
+             JOIN jobs j ON c.job_id = j.id
+             WHERE c.student_id = ? 
+               AND c.status IN ('dsf_approved', 'active', 'pending_dsf')`,
+            [req.user.id]
+        );
+
+        // Check for pending/endorsed applications (these also block new applications)
+        const [pendingApplications] = await pool.query(
+            `SELECT a.id, a.status, j.title as job_title
+             FROM applications a
+             JOIN jobs j ON a.job_id = j.id
+             WHERE a.user_id = ? 
+               AND a.status IN ('pending', 'endorsed')`,
+            [req.user.id]
+        );
+
+        const hasActiveContract = activeContracts.length > 0;
+        const hasPendingApplication = pendingApplications.length > 0;
+        const canApply = !hasActiveContract && !hasPendingApplication;
+
+        let reason = '';
+        let blockingItem = null;
+
+        if (hasActiveContract) {
+            reason = `You already have an active job assignment: "${activeContracts[0].job_title}". Complete or terminate your current assignment before applying for new jobs.`;
+            blockingItem = { type: 'contract', ...activeContracts[0] };
+        } else if (hasPendingApplication) {
+            reason = `You have a pending application for "${pendingApplications[0].job_title}". Wait for it to be processed or withdraw it before applying for other jobs.`;
+            blockingItem = { type: 'application', ...pendingApplications[0] };
+        }
+
+        res.json({
+            success: true,
+            canApply,
+            reason,
+            blockingItem
+        });
+
+    } catch (error) {
+        console.error('Can apply check error:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to check application eligibility: ' + error.message
+        });
+    }
+});
+
 // Create new application (apply for job)
 router.post('/', authenticateToken, requireRole('student'), async (req, res) => {
     try {
@@ -310,6 +518,9 @@ router.post('/', authenticateToken, requireRole('student'), async (req, res) => 
                 message: 'Job ID is required'
             });
         }
+
+        // MULTIPLE JOBS ALLOWED - Students can apply to multiple jobs
+        // Only restriction: Cannot apply to the same job twice
 
         // Check if job exists and is approved (visible to students)
         const [jobs] = await pool.query(
@@ -324,7 +535,7 @@ router.post('/', authenticateToken, requireRole('student'), async (req, res) => 
             });
         }
 
-        // Check if already applied
+        // Check if already applied to THIS specific job
         const [existingApplications] = await pool.query(
             'SELECT id FROM applications WHERE job_id = ? AND user_id = ?',
             [jobId, req.user.id]
@@ -337,7 +548,7 @@ router.post('/', authenticateToken, requireRole('student'), async (req, res) => 
             });
         }
 
-        // Create application - goes to Student Welfare for interview
+        // Create application - goes directly to Work Supervisor for review
         const [result] = await pool.query(
             `INSERT INTO applications (job_id, user_id, cover_letter, skills, experience, status)
              VALUES (?, ?, ?, ?, ?, 'pending')`,
@@ -350,9 +561,11 @@ router.post('/', authenticateToken, requireRole('student'), async (req, res) => 
             [jobId]
         );
 
+        console.log(`[APPLICATION] User ${req.user.id} successfully applied for job ${jobId}`);
+
         res.status(201).json({
             success: true,
-            message: 'Application submitted successfully. Student Welfare will contact you for an interview.',
+            message: 'Application submitted successfully. The Work Supervisor will review your application.',
             applicationId: result.insertId
         });
 
@@ -504,6 +717,62 @@ router.post('/fix-endorsed-status', authenticateToken, requireRole('student_welf
         res.status(500).json({
             success: false,
             message: 'Failed to fix statuses: ' + error.message
+        });
+    }
+});
+
+// Delete application (for work supervisors - only rejected/cancelled applications)
+router.delete('/:id', authenticateToken, requireRole('work_supervisor'), async (req, res) => {
+    try {
+        const applicationId = req.params.id;
+
+        // Get the application
+        const [applications] = await pool.query(
+            `SELECT a.*, j.supervisor_id 
+             FROM applications a
+             JOIN jobs j ON a.job_id = j.id
+             WHERE a.id = ?`,
+            [applicationId]
+        );
+
+        if (applications.length === 0) {
+            return res.status(404).json({
+                success: false,
+                message: 'Application not found'
+            });
+        }
+
+        const application = applications[0];
+
+        // Verify the supervisor owns this job
+        if (application.supervisor_id !== req.user.id) {
+            return res.status(403).json({
+                success: false,
+                message: 'Not authorized to delete this application'
+            });
+        }
+
+        // Only allow deletion of rejected or cancelled applications
+        if (!['rejected', 'cancelled'].includes(application.status)) {
+            return res.status(400).json({
+                success: false,
+                message: 'Can only delete rejected or cancelled applications'
+            });
+        }
+
+        // Delete the application
+        await pool.query('DELETE FROM applications WHERE id = ?', [applicationId]);
+
+        res.json({
+            success: true,
+            message: 'Application deleted successfully'
+        });
+
+    } catch (error) {
+        console.error('Delete application error:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to delete application: ' + error.message
         });
     }
 });

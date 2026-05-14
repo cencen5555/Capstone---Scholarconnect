@@ -33,7 +33,7 @@ export default function Register() {
   const isTablet = windowDimensions.width >= 768;
   
   // Role Selection
-  const [role, setRole] = useState("student");
+  const [role, setRole] = useState("work_supervisor");
   
   // Account Information
   const [email, setEmail] = useState("");
@@ -146,7 +146,7 @@ export default function Register() {
         };
       }
 
-      await register(email, password, role, userData);
+      const result = await register(email, password, role, userData);
       
       const roleLabels = {
         student: "Student",
@@ -154,14 +154,21 @@ export default function Register() {
         student_welfare: "Student Welfare Officer"
       };
       
-      // Show success message and redirect to login
+      // Check if registration requires approval
+      const requiresApproval = role === 'student' || role === 'work_supervisor';
+      
+      if (requiresApproval) {
+        // Redirect to login page with success parameter
+        router.replace("/(auth)/login?registered=true");
+      } else {
+        // Show success message for auto-approved roles
       Alert.alert(
         "🎉 Registration Successful!",
         `Your ${roleLabels[role]} account has been created successfully.`
       );
-      
       // Redirect to login page immediately
       router.replace("/(auth)/login");
+      }
       
     } catch (error) {
       console.error("Registration error:", error);
@@ -266,9 +273,7 @@ export default function Register() {
   ];
 
   const roleOptions = [
-    { value: "student", label: "Student", icon: "school-outline", color: colors.primary },
-    { value: "work_supervisor", label: "Work Supervisor", icon: "business-outline", color: colors.success },
-    { value: "student_welfare", label: "Student Welfare", icon: "shield-checkmark-outline", color: colors.accent }
+    { value: "work_supervisor", label: "Work Supervisor", icon: "business-outline", color: colors.success }
   ];
 
   return (
@@ -564,6 +569,16 @@ export default function Register() {
               </View>
             )}
 
+            {/* Approval Notice for Students and Work Supervisors */}
+            {(role === 'student' || role === 'work_supervisor') && (
+              <View style={styles.approvalNotice}>
+                <Ionicons name="shield-checkmark-outline" size={20} color={colors.accent} />
+                <Text style={styles.approvalNoticeText}>
+                  Your registration will be reviewed and approved by the Student Welfare Office before you can login.
+                </Text>
+              </View>
+            )}
+
             {/* Register Button */}
             <TouchableOpacity 
               style={[
@@ -590,9 +605,9 @@ export default function Register() {
                   />
                   <Text style={styles.registerButtonText}>
                     {role === 'student' 
-                      ? 'Create Student Account' 
+                      ? 'Submit Registration' 
                       : role === 'work_supervisor' 
-                        ? 'Create Work Supervisor Account' 
+                        ? 'Submit Registration' 
                         : 'Create Welfare Account'}
                   </Text>
                 </>
@@ -609,9 +624,16 @@ export default function Register() {
             </View>
 
             {/* Privacy Notice */}
-            <Text style={styles.privacyText}>
-              By registering, you agree to our Terms of Service and Privacy Policy
-            </Text>
+            <View style={styles.privacyContainer}>
+              <Text style={styles.privacyText}>By registering, you agree to our </Text>
+              <Link href="/(auth)/terms" style={styles.privacyLink}>
+                <Text style={styles.privacyLinkText}>Terms of Service</Text>
+              </Link>
+              <Text style={styles.privacyText}> and </Text>
+              <Link href="/(auth)/privacy" style={styles.privacyLink}>
+                <Text style={styles.privacyLinkText}>Privacy Policy</Text>
+              </Link>
+            </View>
           </View>
           </ScrollView>
         </KeyboardAvoidingView>
@@ -645,10 +667,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 30,
     backgroundColor: 'rgba(255, 255, 255, 0.95)',
-    borderBottomWidth: 1,
+    borderBottomWidth: 0,
     borderBottomColor: colors.border,
     borderRadius: 16,
-    maxWidth: 600,
+    maxWidth: 550,
     width: '100%',
     alignSelf: 'center',
     marginTop: 20,
@@ -663,7 +685,7 @@ const styles = StyleSheet.create({
     maxWidth: 550,
   },
   headerDesktop: {
-    maxWidth: 600,
+    maxWidth: 550,
   },
   logoContainer: {
     flexDirection: 'row',
@@ -708,15 +730,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
   },
   formContainer: {
-    maxWidth: 600,
+    maxWidth: 550,
     width: '100%',
     alignSelf: 'center',
-    paddingHorizontal: 24,
-    paddingVertical: 30,
+    paddingHorizontal: 0,
+    paddingVertical: 20,
   },
   formContainerMobile: {
     paddingHorizontal: 0,
-    paddingVertical: 20,
+    paddingVertical: 16,
   },
   section: {
     backgroundColor: 'rgba(255, 255, 255, 0.95)',
@@ -854,11 +876,25 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     marginRight: 4,
   },
+  privacyContainer: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   privacyText: {
     fontSize: 12,
     color: colors.textMuted,
     textAlign: 'center',
     lineHeight: 18,
+  },
+  privacyLink: {
+    textDecorationLine: 'none',
+  },
+  privacyLinkText: {
+    fontSize: 12,
+    color: colors.primary,
+    fontWeight: '600',
   },
   // Role Selection Styles
   roleContainer: {
@@ -911,6 +947,24 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: colors.text,
     lineHeight: 20,
+  },
+  approvalNotice: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    backgroundColor: '#FFF8E1',
+    padding: 16,
+    borderRadius: 12,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: '#FFE082',
+  },
+  approvalNoticeText: {
+    flex: 1,
+    marginLeft: 12,
+    fontSize: 14,
+    color: '#795548',
+    lineHeight: 20,
+    fontWeight: '500',
   },
   // Mobile-specific styles
   sectionTitleMobile: {

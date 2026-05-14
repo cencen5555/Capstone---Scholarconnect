@@ -122,17 +122,19 @@ router.get('/approved', authenticateToken, requireRole('dsf'), async (req, res) 
     }
 });
 
-// Create contract (Work Supervisor only - after endorsement)
+// Create contract (Work Supervisor only - direct from application)
 router.post('/', authenticateToken, requireRole('work_supervisor'), async (req, res) => {
     try {
         const { 
             applicationId, 
-            workingHours, 
+            workingHours,
+            workSchedule,
             tasks, 
             additionalTerms, 
             unitLoad,
             startDate,
-            endDate 
+            endDate,
+            supervisorSignature  // Base64 e-signature image
         } = req.body;
 
         if (!applicationId || !workingHours || !tasks) {
@@ -142,34 +144,30 @@ router.post('/', authenticateToken, requireRole('work_supervisor'), async (req, 
             });
         }
 
-        // Get application details - check for endorsed status OR existence of endorsement letter
+        if (!supervisorSignature) {
+            return res.status(400).json({
+                success: false,
+                message: 'Supervisor e-signature is required'
+            });
+        }
+
+        // Get application details - supervisor can create contract directly for any pending application
         const [applications] = await pool.query(
-            `SELECT a.*, j.id as job_id, j.created_by as supervisor_id,
-                    el.id as endorsement_letter_id
+            `SELECT a.*, j.id as job_id, j.title as job_title, j.created_by as supervisor_id
              FROM applications a
              JOIN jobs j ON a.job_id = j.id
-             LEFT JOIN endorsement_letters el ON a.id = el.application_id
-             WHERE a.id = ? AND (a.status = 'endorsed' OR el.id IS NOT NULL)`,
+             WHERE a.id = ? AND a.status IN ('pending', 'endorsed', 'interviewed')`,
             [applicationId]
         );
 
         if (applications.length === 0) {
             return res.status(404).json({
                 success: false,
-                message: 'Endorsed application not found. Please ensure Student Welfare has endorsed this student.'
+                message: 'Application not found or not available for contract creation.'
             });
         }
 
         const application = applications[0];
-
-        // If application has endorsement letter but status is not 'endorsed', fix it
-        if (application.endorsement_letter_id && application.status !== 'endorsed') {
-            console.log(`Fixing application ${applicationId} status from '${application.status}' to 'endorsed'`);
-            await pool.query(
-                `UPDATE applications SET status = 'endorsed', updated_at = NOW() WHERE id = ?`,
-                [applicationId]
-            );
-        }
 
         // Verify the supervisor is the one creating the contract
         if (application.supervisor_id !== req.user.id) {
@@ -192,12 +190,18 @@ router.post('/', authenticateToken, requireRole('work_supervisor'), async (req, 
             });
         }
 
-        // Create the contract
+        // Create the contract with supervisor signature
         const [result] = await pool.query(
             `INSERT INTO contracts 
-             (application_id, job_id, student_id, supervisor_id, working_hours, tasks, additional_terms, unit_load, start_date, end_date, status)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_dsf')`,
-            [applicationId, application.job_id, application.user_id, req.user.id, workingHours, tasks, additionalTerms, unitLoad, startDate, endDate]
+             (application_id, job_id, student_id, supervisor_id, working_hours, work_schedule, tasks, additional_terms, unit_load, start_date, end_date, supervisor_signature, status)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_dsf')`,
+            [applicationId, application.job_id, application.user_id, req.user.id, workingHours, workSchedule, tasks, additionalTerms, unitLoad, startDate, endDate, supervisorSignature]
+        );
+
+        // Update application status to 'contract_created'
+        await pool.query(
+            `UPDATE applications SET status = 'contract_created', updated_at = NOW() WHERE id = ?`,
+            [applicationId]
         );
 
         res.status(201).json({

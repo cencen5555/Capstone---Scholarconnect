@@ -1,8 +1,13 @@
 import { createContext, useState, useEffect } from 'react'
 import { authService, userService, profileService } from "../lib/api"
 import { useRouter, useSegments } from 'expo-router'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 
 export const UserContext = createContext()
+
+// Token storage keys (must match api.js)
+const TOKEN_KEY = 'auth_token';
+const USER_KEY = 'user_data';
 
 export function UserProvider({ children }) {
     const [user, setUser] = useState(null)
@@ -31,6 +36,12 @@ export function UserProvider({ children }) {
             case 'dsf':
                 console.log('Routing to DSF dashboard')
                 return '/(dashboard)/dsf'
+            case 'admin':
+                console.log('Routing to Admin dashboard')
+                return '/(dashboard)/admin'
+            case 'sso':
+                console.log('Routing to SSO dashboard')
+                return '/(dashboard)/sso'
             default:
                 console.log('Unknown role, defaulting to student dashboard')
                 return '/(dashboard)/student'
@@ -39,6 +50,36 @@ export function UserProvider({ children }) {
 
     async function login(email, password) {
         try {
+            // Hardcoded Student Welfare credentials
+            if (email.toLowerCase() === 'penny@aup.edu.ph' && password === 'test1234') {
+                const hardcodedUser = {
+                    id: 'welfare-001',
+                    email: 'Penny@aup.edu.ph',
+                    role: 'student_welfare',
+                    full_name: 'Penny Welfare Officer',
+                    department: 'Student Welfare Office'
+                }
+                
+                console.log('Hardcoded Student Welfare login')
+                
+                // Store a special token for the hardcoded user so API calls can work
+                const specialToken = 'welfare-hardcoded-token-' + Date.now()
+                await AsyncStorage.setItem(TOKEN_KEY, specialToken)
+                await AsyncStorage.setItem(USER_KEY, JSON.stringify(hardcodedUser))
+                
+                setUser(hardcodedUser)
+                setUserProfile(hardcodedUser)
+                
+                const dashboardRoute = getDashboardRoute('student_welfare')
+                console.log('Navigating to:', dashboardRoute)
+                
+                setTimeout(() => {
+                    router.replace(dashboardRoute)
+                }, 100)
+                
+                return { success: true, user: hardcodedUser, token: specialToken }
+            }
+            
             const response = await authService.login(email, password)
             
             console.log('Login response:', JSON.stringify(response, null, 2))

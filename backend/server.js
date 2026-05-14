@@ -4,6 +4,56 @@ require('dotenv').config();
 
 const { testConnection, pool } = require('./config/database');
 
+// Function to ensure interview tables exist
+async function ensureInterviewTables() {
+    try {
+        console.log('🔧 Checking interview tables...');
+        
+        // Create interview_slots table if it doesn't exist
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS interview_slots (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                slot_date DATE NOT NULL,
+                start_time TIME NOT NULL,
+                end_time TIME NOT NULL,
+                max_appointments INT DEFAULT 1,
+                is_available BOOLEAN DEFAULT TRUE,
+                created_by INT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_slot_date (slot_date),
+                INDEX idx_available (is_available)
+            )
+        `);
+        
+        // Create interview_appointments table if it doesn't exist
+        await pool.query(`
+            CREATE TABLE IF NOT EXISTS interview_appointments (
+                id INT PRIMARY KEY AUTO_INCREMENT,
+                slot_id INT NOT NULL,
+                student_id INT NOT NULL,
+                application_id INT NULL,
+                status ENUM('scheduled', 'completed', 'cancelled', 'no_show', 'rescheduled') DEFAULT 'scheduled',
+                notes TEXT,
+                reschedule_reason TEXT,
+                scheduled_by INT NOT NULL,
+                cancelled_by INT NULL,
+                cancelled_at TIMESTAMP NULL,
+                completed_at TIMESTAMP NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+                INDEX idx_student (student_id),
+                INDEX idx_status (status),
+                INDEX idx_slot (slot_id)
+            )
+        `);
+        
+        console.log('✅ Interview tables ready');
+    } catch (error) {
+        console.error('Error ensuring interview tables:', error.message);
+    }
+}
+
 // Function to fix applications with endorsement letters but incorrect status
 async function fixEndorsedApplicationStatuses() {
     try {
@@ -65,6 +115,14 @@ const contractRoutes = require('./routes/contracts');
 const hoursRoutes = require('./routes/hours');
 const endorsementRoutes = require('./routes/endorsements');
 const chatbotRoutes = require('./routes/chatbot');
+const passwordResetRoutes = require('./routes/password-reset');
+const interviewRoutes = require('./routes/interviews');
+const dtrRoutes = require('./routes/dtr');
+const scholarshipRoutes = require('./routes/scholarship');
+const contractRequestRoutes = require('./routes/contract-requests');
+const uploadRoutes = require('./routes/uploads');
+const adminRoutes = require('./routes/admin');
+const ssoRoutes = require('./routes/sso');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -89,6 +147,14 @@ app.use('/api/contracts', contractRoutes);
 app.use('/api/hours-requests', hoursRoutes);
 app.use('/api/endorsements', endorsementRoutes);
 app.use('/api/chatbot', chatbotRoutes);
+app.use('/api/password-reset', passwordResetRoutes);
+app.use('/api/interviews', interviewRoutes);
+app.use('/api/dtr', dtrRoutes);
+app.use('/api/scholarship', scholarshipRoutes);
+app.use('/api/contract-requests', contractRequestRoutes);
+app.use('/api/uploads', uploadRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/sso', ssoRoutes);
 
 // Health check endpoint
 app.get('/api/health', (req, res) => {
@@ -125,6 +191,8 @@ async function startServer() {
         console.log('⚠️  Starting server without database connection...');
         console.log('   Make sure MySQL is running and credentials are correct in .env file');
     } else {
+        // Ensure interview tables exist
+        await ensureInterviewTables();
         // Fix any applications with incorrect endorsement status
         await fixEndorsedApplicationStatuses();
     }

@@ -31,12 +31,14 @@ router.post('/', authenticateToken, requireRole('student_welfare'), async (req, 
             });
         }
 
-        // Check if application exists - allow pending, interviewed, or empty status
+        // Check if application exists - allow any status except 'rejected'
         const [applications] = await pool.query(
-            `SELECT a.*, j.created_by as supervisor_id, j.title as job_title, j.department
+            `SELECT a.*, j.created_by as supervisor_id, j.title as job_title, j.department,
+                    u.full_name as applicant_name, u.major as applicant_major
              FROM applications a
              JOIN jobs j ON a.job_id = j.id
-             WHERE a.id = ? AND (a.status IN ('pending', 'interviewed') OR a.status = '' OR a.status IS NULL)`,
+             JOIN users u ON a.user_id = u.id
+             WHERE a.id = ? AND (a.status IS NULL OR a.status != 'rejected')`,
             [applicationId]
         );
 
@@ -44,12 +46,26 @@ router.post('/', authenticateToken, requireRole('student_welfare'), async (req, 
         if (applications.length > 0) {
             console.log('Application supervisor_id:', applications[0].supervisor_id);
             console.log('Application current status:', applications[0].status);
+            console.log('Applicant name:', applications[0].applicant_name);
+        } else {
+            // Try to find application without status filter to give better error
+            const [anyApp] = await pool.query(
+                `SELECT a.*, j.created_by as supervisor_id FROM applications a JOIN jobs j ON a.job_id = j.id WHERE a.id = ?`,
+                [applicationId]
+            );
+            if (anyApp.length > 0) {
+                console.log('Application found but status is:', anyApp[0].status);
+                return res.status(400).json({
+                    success: false,
+                    message: `Cannot endorse this application - current status is '${anyApp[0].status}'`
+                });
+            }
         }
 
         if (applications.length === 0) {
             return res.status(404).json({
                 success: false,
-                message: 'Pending application not found'
+                message: 'Application not found. It may have been deleted or does not exist.'
             });
         }
 
@@ -130,13 +146,47 @@ Student Welfare Officer`;
 
         // Create the endorsement letter
         console.log('Inserting endorsement letter into database...');
+        console.log('User ID for created_by:', req.user.id, 'Type:', typeof req.user.id);
+        
+        // Ensure we have a valid integer user ID
+        let creatorId = req.user.id;
+        if (typeof creatorId !== 'number' || isNaN(creatorId)) {
+            // If user ID is not a valid number, try to get a real welfare user ID from database
+            console.log('Invalid user ID detected, fetching real welfare user ID...');
+            try {
+                const [welfareUsers] = await pool.query(
+                    `SELECT id FROM users WHERE role = 'student_welfare' LIMIT 1`
+                );
+                if (welfareUsers.length > 0) {
+                    creatorId = welfareUsers[0].id;
+                    console.log('Using welfare user ID from database:', creatorId);
+                } else {
+                    // Create a default welfare user if none exists
+                    console.log('No welfare user found, creating one...');
+                    const [insertResult] = await pool.query(
+                        `INSERT INTO users (email, password, role, full_name, department, is_approved) 
+                         VALUES ('welfare@aup.edu.ph', '$2b$10$defaulthashforwelfareuser123456', 'student_welfare', 'Student Welfare Officer', 'Student Welfare Office', TRUE)
+                         ON DUPLICATE KEY UPDATE id=LAST_INSERT_ID(id)`
+                    );
+                    creatorId = insertResult.insertId;
+                    console.log('Created/found welfare user with ID:', creatorId);
+                }
+            } catch (idErr) {
+                console.error('Error getting/creating welfare user:', idErr.message);
+                return res.status(500).json({
+                    success: false,
+                    message: 'Failed to get valid user ID for endorsement creation'
+                });
+            }
+        }
+        
         let endorsementId;
         try {
             const [result] = await pool.query(
                 `INSERT INTO endorsement_letters 
                  (application_id, supervisor_name, student_name, degree_program, department_name, welfare_officer_name, starting_month, letter_content, created_by)
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-                [applicationId, supervisorName, studentName, degreeProgram, departmentName, welfareOfficerName, startingMonth, letterContent, req.user.id]
+                [applicationId, supervisorName, studentName, degreeProgram, departmentName, welfareOfficerName, startingMonth, letterContent, creatorId]
             );
             endorsementId = result.insertId;
             console.log('Endorsement letter created with ID:', endorsementId);

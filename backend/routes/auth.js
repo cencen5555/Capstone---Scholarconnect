@@ -46,11 +46,16 @@ router.post('/register', async (req, res) => {
         const saltRounds = 10;
         const hashedPassword = await bcrypt.hash(password, saltRounds);
 
-        // Insert user into database
+        // Student Welfare and hardcoded system accounts are auto-approved
+        // Students and Work Supervisors need approval from Student Welfare
+        const autoApprovedRoles = ['student_welfare', 'finance_office', 'dsf', 'admin'];
+        const isAutoApproved = autoApprovedRoles.includes(role);
+
+        // Insert user into database with approval status
         const [result] = await pool.query(
-            `INSERT INTO users (email, password, role, full_name, student_id, major, year_of_study, gpa, phone_number, department)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [email, hashedPassword, role, fullName, studentId, major, yearOfStudy, gpa, phoneNumber, department]
+            `INSERT INTO users (email, password, role, full_name, student_id, major, year_of_study, gpa, phone_number, department, is_approved)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [email, hashedPassword, role, fullName, studentId, major, yearOfStudy, gpa, phoneNumber, department, isAutoApproved]
         );
 
         // If student, create initial profile
@@ -62,10 +67,15 @@ router.post('/register', async (req, res) => {
             );
         }
 
+        const responseMessage = isAutoApproved 
+            ? 'Registration successful'
+            : 'Registration submitted! Your account is pending approval from the Student Welfare Office. You will be notified once approved.';
+
         res.status(201).json({
             success: true,
-            message: 'Registration successful',
-            userId: result.insertId
+            message: responseMessage,
+            userId: result.insertId,
+            pendingApproval: !isAutoApproved
         });
 
     } catch (error) {
@@ -111,6 +121,38 @@ router.post('/login', async (req, res) => {
             return res.status(401).json({
                 success: false,
                 message: 'Invalid email or password'
+            });
+        }
+
+        // Check if account is approved (only for students and work_supervisors)
+        const requiresApproval = ['student', 'work_supervisor'].includes(user.role);
+        if (requiresApproval && user.is_approved === 0) {
+            // Check scholarship application status for more specific message
+            const [scholarshipApps] = await pool.query(
+                `SELECT status, interview_scheduled_at FROM scholarship_applications 
+                 WHERE user_id = ? OR email = ?
+                 ORDER BY submitted_at DESC LIMIT 1`,
+                [user.id, email]
+            );
+            
+            if (scholarshipApps.length > 0) {
+                const appStatus = scholarshipApps[0].status;
+                const interviewDate = scholarshipApps[0].interview_scheduled_at;
+                
+                if (appStatus === 'interview_scheduled') {
+                    return res.status(403).json({
+                        success: false,
+                        message: 'Pending for Interview. Please check your email for the schedule of your interview.',
+                        pendingInterview: true,
+                        interviewDate: interviewDate
+                    });
+                }
+            }
+            
+            return res.status(403).json({
+                success: false,
+                message: 'Your account is pending approval from the Student Welfare Office. Please wait for approval before logging in.',
+                pendingApproval: true
             });
         }
 

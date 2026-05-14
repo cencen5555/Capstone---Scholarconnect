@@ -31,6 +31,7 @@ const colors = {
     textSecondary: '#4A6FA5',
     textMuted: '#64748B',
     border: '#D4E5F7',
+    success: '#28a745',
 };
 
 const Home = () => {
@@ -116,7 +117,7 @@ const Home = () => {
 
             {/* Hero Section */}
             <View style={styles.heroSection}>
-                <Text style={styles.heroTitle}>Connecting Talent with Opportunity</Text>
+                <Text style={styles.heroTitle}>Connecting Students with Opportunity</Text>
                 <Text style={styles.heroSubtitle}>
                     A secure platform for students to find verified jobs and for departments to post opportunities
                 </Text>
@@ -127,12 +128,44 @@ const Home = () => {
                             <Ionicons name="arrow-forward" size={20} color={colors.text} />
                         </TouchableOpacity>
                     </Link>
-                    <Link href="#features" asChild>
+                    <Link href="/learn-more" asChild>
                         <TouchableOpacity style={styles.secondaryButton}>
                             <Text style={styles.secondaryButtonText}>Learn More</Text>
                         </TouchableOpacity>
                     </Link>
                 </View>
+            </View>
+
+            {/* Work Scholarship Section */}
+            <View style={styles.scholarshipSection}>
+                <View style={styles.scholarshipIconContainer}>
+                    <Ionicons name="school" size={48} color={colors.primary} />
+                </View>
+                <Text style={styles.scholarshipTitle}>Enhanced Work Scholarship Program</Text>
+                <Text style={styles.scholarshipDescription}>
+                    The Adventist University of the Philippines offers the Enhanced Work Scholarship Program to help deserving students pursue higher education while developing responsibility and practical skills. Through this program, students work part-time within the university in exchange for financial assistance covering tuition, accommodation, and daily necessities.
+                </Text>
+                <View style={styles.scholarshipHighlights}>
+                    <View style={styles.highlightItem}>
+                        <Ionicons name="checkmark-circle" size={20} color={colors.success} />
+                        <Text style={styles.highlightText}>Financial Assistance for Tuition & Board</Text>
+                    </View>
+                    <View style={styles.highlightItem}>
+                        <Ionicons name="checkmark-circle" size={20} color={colors.success} />
+                        <Text style={styles.highlightText}>Gain Valuable Work Experience</Text>
+                    </View>
+                    <View style={styles.highlightItem}>
+                        <Ionicons name="checkmark-circle" size={20} color={colors.success} />
+                        <Text style={styles.highlightText}>Develop Time Management Skills</Text>
+                    </View>
+                </View>
+                <Link href="/scholarship/apply" asChild>
+                    <TouchableOpacity style={styles.scholarshipButton}>
+                        <Ionicons name="document-text" size={22} color="#fff" />
+                        <Text style={styles.scholarshipButtonText}>Apply for Work Scholarship</Text>
+                        <Ionicons name="arrow-forward" size={20} color="#fff" />
+                    </TouchableOpacity>
+                </Link>
             </View>
 
             {/* Stats Section */}
@@ -359,6 +392,74 @@ const styles = StyleSheet.create({
     heroButtons: {
         flexDirection: 'row',
         gap: 15,
+    },
+    // Work Scholarship Section Styles
+    scholarshipSection: {
+        backgroundColor: colors.background,
+        padding: 40,
+        alignItems: 'center',
+        borderTopWidth: 4,
+        borderTopColor: colors.accent,
+    },
+    scholarshipIconContainer: {
+        width: 90,
+        height: 90,
+        borderRadius: 45,
+        backgroundColor: colors.backgroundLight,
+        justifyContent: 'center',
+        alignItems: 'center',
+        marginBottom: 20,
+        borderWidth: 3,
+        borderColor: colors.border,
+    },
+    scholarshipTitle: {
+        fontSize: 26,
+        fontWeight: 'bold',
+        color: colors.text,
+        textAlign: 'center',
+        marginBottom: 15,
+    },
+    scholarshipDescription: {
+        fontSize: 16,
+        color: colors.textSecondary,
+        textAlign: 'center',
+        lineHeight: 26,
+        marginBottom: 25,
+        maxWidth: 800,
+        paddingHorizontal: 20,
+    },
+    scholarshipHighlights: {
+        marginBottom: 30,
+        gap: 12,
+    },
+    highlightItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 10,
+    },
+    highlightText: {
+        fontSize: 15,
+        color: colors.text,
+        fontWeight: '500',
+    },
+    scholarshipButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        backgroundColor: colors.primary,
+        paddingHorizontal: 30,
+        paddingVertical: 16,
+        borderRadius: 30,
+        gap: 12,
+        shadowColor: colors.primary,
+        shadowOffset: { width: 0, height: 4 },
+        shadowOpacity: 0.3,
+        shadowRadius: 8,
+        elevation: 5,
+    },
+    scholarshipButtonText: {
+        color: '#fff',
+        fontSize: 17,
+        fontWeight: 'bold',
     },
     primaryButton: {
         backgroundColor: colors.accent,
